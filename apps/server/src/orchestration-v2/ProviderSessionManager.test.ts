@@ -1071,9 +1071,10 @@ it.effect("ProviderSessionManagerV2 opens independent sessions concurrently", ()
   }),
 );
 
-it.effect("ProviderSessionManagerV2 closes every live session for a provider instance", () =>
+it.effect("ProviderSessionManagerV2 closes live and opening sessions for a provider instance", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
+    const duringOpen = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const effect = Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1102,18 +1103,29 @@ it.effect("ProviderSessionManagerV2 closes every live session for a provider ins
         modelSelection,
         runtimePolicy,
       });
-      yield* manager.open({
+      const second = manager.open({
         threadId: secondThreadId,
         providerSessionId: secondProviderSessionId,
         modelSelection,
         runtimePolicy,
       });
 
-      yield* manager.closeInstance(modelSelection.instanceId);
+      const close = manager.closeInstance(modelSelection.instanceId);
+      yield* second;
+      yield* close;
 
       assert.isTrue(Option.isNone(yield* manager.get(firstProviderSessionId)));
       assert.isTrue(Option.isNone(yield* manager.get(secondProviderSessionId)));
       assert.equal((yield* Ref.get(state)).closeCount, 2);
+
+      yield* Ref.set(duringOpen, close.pipe(Effect.orDie));
+      assert.equal((yield* Effect.flip(second))._tag, "ProviderSessionOpenError");
+      assert.isFalse(yield* manager.isLive(secondProviderSessionId));
+      assert.equal((yield* Ref.get(state)).closeCount, 3);
+      const other = manager.closeInstance(ProviderInstanceId.make("codex-other"));
+      yield* Ref.set(duringOpen, other.pipe(Effect.orDie));
+      yield* second;
+      assert.isTrue(yield* manager.isLive(secondProviderSessionId));
     });
 
     yield* effect.pipe(
@@ -1121,6 +1133,7 @@ it.effect("ProviderSessionManagerV2 closes every live session for a provider ins
         layerTest({
           state,
           idleTimeoutMs: 60_000,
+          beforeOpen: () => Ref.getAndSet(duringOpen, Effect.void).pipe(Effect.flatten),
         }),
       ),
     );

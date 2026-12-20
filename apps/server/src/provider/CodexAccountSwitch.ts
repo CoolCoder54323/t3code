@@ -59,8 +59,9 @@ export const layer = Layer.effectDiscard(
     const providers = yield* ProviderRegistry.ProviderRegistry;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const accounts = new Map<ProviderInstanceId, CodexAccount>();
+    const changes = yield* providers.subscribeChanges;
     recordAccounts(accounts, yield* providers.getProviders);
-    yield* providers.streamChanges.pipe(
+    yield* changes.pipe(
       Stream.runForEach((snapshot) =>
         Effect.forEach(
           recordAccounts(accounts, snapshot),
